@@ -16,7 +16,7 @@ $t = "`"UserLocalConfigStore`"`n{`n`t`"Software`"`n`t{`n`t`t`"Valve`"`n`t`t{`n`t
 $opt = Add-NapLaunchOption $null $sp
 $t2 = Set-VdfValue $t $path 'LaunchOptions' $opt
 Check 'insert into existing app block reads back' ((Get-VdfValue $t2 $path 'LaunchOptions') -eq $opt)
-Check 'inserted line is escaped VDF' ($t2.Contains('"LaunchOptions"		"powershell.exe -WindowStyle Hidden -ExecutionPolicy Bypass -File \"D:\\Steam Library\\'))
+Check 'inserted line is escaped VDF' ($t2.Contains('"LaunchOptions"		"\"' + ((Get-NapPowerShellPath) -replace '\\', '\\') + '\" -WindowStyle Hidden -ExecutionPolicy Bypass -File \"D:\\Steam Library\\'))
 Check 'inserted at the right indent' ($t2.Contains("`n`t`t`t`t`t`t`"LaunchOptions`""))
 Check 'other values untouched' ((Get-VdfValue $t2 $path 'Playtime') -eq '6')
 $t3 = Set-VdfValue $t2 $path 'LaunchOptions' 'x'
@@ -33,6 +33,10 @@ Check 'reinstall does not duplicate' ((Add-NapLaunchOption ((Get-NapLaunchOption
 Check 'refuse to chain another %command% tool' ($null -eq (Add-NapLaunchOption '"C:\x\other.exe" %command%' $sp))
 Check 'remove leaves the others' ((Remove-NapLaunchOption ((Get-NapLaunchOption $sp) + ' -nopause')) -eq '-nopause')
 Check 'remove of only ours is empty' ((Remove-NapLaunchOption (Get-NapLaunchOption $sp)) -eq '')
+$v010 = 'powershell.exe -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $sp + '" %command%'
+Check 'remove the v0.1.0 form' ((Remove-NapLaunchOption "$v010 -nopause") -eq '-nopause')
+Check 'reinstall over v0.1.0 replaces it' ((Add-NapLaunchOption $v010 $sp) -eq (Get-NapLaunchOption $sp))
+Check 'launch option starts with a quoted full path that exists' ((Get-NapLaunchOption $sp) -match '^"([A-Za-z]:\\[^"]+\\powershell\.exe)" ' -and (Test-Path -LiteralPath $Matches[1]))
 
 # 4. The real config, copied: round trip changes only the one value.
 if ($RealVdf) {
@@ -43,11 +47,18 @@ if ($RealVdf) {
     $new = Set-VdfValue $real $path 'LaunchOptions' (Add-NapLaunchOption $before $sp)
     $back = Set-VdfValue $new $path 'LaunchOptions' (Remove-NapLaunchOption (Get-VdfValue $new $path 'LaunchOptions'))
     $sw.Stop()
-    Check "real config: option reads back ($([int]$sw.Elapsed.TotalMilliseconds) ms for 3 passes)" ((Get-VdfValue $new $path 'LaunchOptions') -like 'powershell.exe*%command%')
+    Check "real config: option reads back ($([int]$sw.Elapsed.TotalMilliseconds) ms for 3 passes)" ((Get-VdfValue $new $path 'LaunchOptions') -like '"*powershell.exe" *%command%')
     $diff = $new.Length - $real.Length
-    Check "real config: only the inserted line differs (+$diff chars)" (($new -replace '\t+"LaunchOptions"\t\t"powershell[^\n]*\n', '') -eq $real)
-    Check 'real config: other apps untouched' (([regex]::Matches($new, '"LaunchOptions"')).Count -eq ([regex]::Matches($real, '"LaunchOptions"')).Count + 1)
-    Check 'real config: uninstall leaves an empty value' ((Get-VdfValue $back $path 'LaunchOptions') -eq '')
+    $countReal = ([regex]::Matches($real, '"LaunchOptions"')).Count
+    $countNew = ([regex]::Matches($new, '"LaunchOptions"')).Count
+    if ($null -eq $before) {
+        Check "real config (no option yet): only the inserted line differs (+$diff chars)" (($new -replace '\t+"LaunchOptions"\t\t"\\"[^\n]*powershell[^\n]*\n', '') -eq $real)
+        Check 'real config: other apps untouched' ($countNew -eq $countReal + 1)
+    } else {
+        Check "real config (option '$before' already there): setting it back gives the file byte for byte (+$diff chars)" ((Set-VdfValue $new $path 'LaunchOptions' $before) -eq $real)
+        Check 'real config: other apps untouched' ($countNew -eq $countReal)
+    }
+    Check 'real config: uninstall leaves the other options' ((Get-VdfValue $back $path 'LaunchOptions') -eq (Remove-NapLaunchOption $before))
 }
 
 # 5. The real prefs, copied: UTF-16 kept, values set.

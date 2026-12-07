@@ -17,7 +17,8 @@ Run it again and choose **2** to uninstall.
 
 - Copies `napoleon-borderless.ps1` into the game folder.
 - Sets the game's Steam launch option to
-  `powershell.exe -WindowStyle Hidden -ExecutionPolicy Bypass -File "<game folder>\napoleon-borderless.ps1" %command%`
+  `"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe" -WindowStyle Hidden -ExecutionPolicy Bypass -File "<game folder>\napoleon-borderless.ps1" %command%`
+  (Steam needs the full path: a bare `powershell.exe` gives "Missing game executable")
   (any launch options you already had are kept after it).
 - Each launch, that script sets the game to windowed at your main monitor's resolution, starts it,
   removes the window frame and fits it to the main monitor, and keeps it that way until the game quits.

@@ -41,14 +41,22 @@ function Get-SteamConfigFiles([string]$SteamPath) {
         Where-Object { Test-Path -LiteralPath $_ }
 }
 
-function Get-NapLaunchOption([string]$ScriptPath) {
-    'powershell.exe -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $ScriptPath + '" %command%'
+# Steam on Windows needs the wrapper as a full, quoted path: a bare powershell.exe is looked for in
+# the game folder and fails with "Missing game executable" (v0.1.0 bug).
+function Get-NapPowerShellPath {
+    Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 }
 
-# Removes our launch option from $Existing, keeping anything else that was there.
+function Get-NapLaunchOption([string]$ScriptPath) {
+    '"' + (Get-NapPowerShellPath) + '" -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $ScriptPath + '" %command%'
+}
+
+# Removes our launch option from $Existing (this version's form or v0.1.0's bare powershell.exe),
+# keeping anything else that was there.
 function Remove-NapLaunchOption([string]$Existing) {
     if (-not $Existing) { return '' }
-    ($Existing -replace ('powershell\.exe\s+[^%]*?' + [regex]::Escape($script:NapScriptName) + '"\s+%command%\s*'), '').Trim()
+    $pattern = '(?:"[^"]*\\)?powershell\.exe"?\s+[^%]*?' + [regex]::Escape($script:NapScriptName) + '"\s+%command%\s*'
+    ($Existing -replace $pattern, '').Trim()
 }
 
 # Our option first, then whatever else was there (those become arguments to the game).
