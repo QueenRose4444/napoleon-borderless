@@ -47,15 +47,23 @@ function Get-NapPowerShellPath {
     Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 }
 
-function Get-NapLaunchOption([string]$ScriptPath) {
-    '"' + (Get-NapPowerShellPath) + '" -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $ScriptPath + '" %command%'
+# conhost --headless runs PowerShell with no window at all. -WindowStyle Hidden is not enough:
+# when Windows Terminal is the default terminal it ignores it and the window stays open while the
+# script watches the game (v0.1.1 test build).
+function Get-NapConhostPath {
+    Join-Path $env:SystemRoot 'System32\conhost.exe'
 }
 
-# Removes our launch option from $Existing (this version's form or v0.1.0's bare powershell.exe),
-# keeping anything else that was there.
+function Get-NapLaunchOption([string]$ScriptPath) {
+    '"' + (Get-NapConhostPath) + '" --headless "' + (Get-NapPowerShellPath) + '" -nop -ep bypass -f "' + $ScriptPath + '" %command%'
+}
+
+# Removes our launch option from $Existing, in any form we have written (v0.1.0's bare
+# powershell.exe, a quoted full path, or through conhost --headless), keeping anything else there.
 function Remove-NapLaunchOption([string]$Existing) {
     if (-not $Existing) { return '' }
-    $pattern = '(?:"[^"]*\\)?powershell\.exe"?\s+[^%]*?' + [regex]::Escape($script:NapScriptName) + '"\s+%command%\s*'
+    $pattern = '(?:(?:"[^"]*\\)?conhost\.exe"?\s+--headless\s+)?(?:"[^"]*\\)?powershell\.exe"?\s+[^%]*?' +
+               [regex]::Escape($script:NapScriptName) + '"\s+%command%\s*'
     ($Existing -replace $pattern, '').Trim()
 }
 

@@ -16,7 +16,7 @@ $t = "`"UserLocalConfigStore`"`n{`n`t`"Software`"`n`t{`n`t`t`"Valve`"`n`t`t{`n`t
 $opt = Add-NapLaunchOption $null $sp
 $t2 = Set-VdfValue $t $path 'LaunchOptions' $opt
 Check 'insert into existing app block reads back' ((Get-VdfValue $t2 $path 'LaunchOptions') -eq $opt)
-Check 'inserted line is escaped VDF' ($t2.Contains('"LaunchOptions"		"\"' + ((Get-NapPowerShellPath) -replace '\\', '\\') + '\" -WindowStyle Hidden -ExecutionPolicy Bypass -File \"D:\\Steam Library\\'))
+Check 'inserted line is escaped VDF' ($t2.Contains('"LaunchOptions"		"\"' + ((Get-NapConhostPath) -replace '\\', '\\') + '\" --headless \"' + ((Get-NapPowerShellPath) -replace '\\', '\\') + '\" -nop -ep bypass -f \"D:\\Steam Library\\'))
 Check 'inserted at the right indent' ($t2.Contains("`n`t`t`t`t`t`t`"LaunchOptions`""))
 Check 'other values untouched' ((Get-VdfValue $t2 $path 'Playtime') -eq '6')
 $t3 = Set-VdfValue $t2 $path 'LaunchOptions' 'x'
@@ -36,7 +36,13 @@ Check 'remove of only ours is empty' ((Remove-NapLaunchOption (Get-NapLaunchOpti
 $v010 = 'powershell.exe -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $sp + '" %command%'
 Check 'remove the v0.1.0 form' ((Remove-NapLaunchOption "$v010 -nopause") -eq '-nopause')
 Check 'reinstall over v0.1.0 replaces it' ((Add-NapLaunchOption $v010 $sp) -eq (Get-NapLaunchOption $sp))
-Check 'launch option starts with a quoted full path that exists' ((Get-NapLaunchOption $sp) -match '^"([A-Za-z]:\\[^"]+\\powershell\.exe)" ' -and (Test-Path -LiteralPath $Matches[1]))
+$v011 = '"' + (Get-NapPowerShellPath) + '" -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $sp + '" %command%'
+Check 'remove the v0.1.1 test-build form' ((Remove-NapLaunchOption "$v011 -nopause") -eq '-nopause')
+Check 'reinstall over the v0.1.1 test build replaces it' ((Add-NapLaunchOption $v011 $sp) -eq (Get-NapLaunchOption $sp))
+Check 'launch option: quoted full conhost path, then quoted full powershell path, both exist' (
+    (Get-NapLaunchOption $sp) -match '^"([A-Za-z]:\\[^"]+\\conhost\.exe)" --headless "([A-Za-z]:\\[^"]+\\powershell\.exe)" ' -and
+    (Test-Path -LiteralPath $Matches[1]) -and (Test-Path -LiteralPath $Matches[2]))
+Check "launch option length $((Get-NapLaunchOption $sp).Length) is under 259" ((Get-NapLaunchOption $sp).Length -lt 259)
 
 # 4. The real config, copied: round trip changes only the one value.
 if ($RealVdf) {

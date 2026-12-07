@@ -23,19 +23,24 @@ function Confirm-GameClosed {
 }
 
 # Steam rewrites its config when it exits, so it must be closed while we edit it.
-# Returns $true if Steam was closed by us (so we offer to start it again).
-function Close-SteamIfRunning([string]$SteamPath) {
-    if (-not (Get-Process -Name steam -ErrorAction SilentlyContinue)) { return $false }
-    Write-Warn 'Steam is running. It has to be closed to change the launch option.'
-    $a = Read-Host '  Close Steam now? [Y/n]'
-    if ($a -match '^[nN]') { return $null }
-    Start-Process -FilePath (Join-Path $SteamPath 'steam.exe') -ArgumentList '-shutdown'
+# If it is running: one question, then close it, run $Action, and start it again.
+# Returns $true when $Action ran, $false when the user said no or Steam would not close.
+function Invoke-WithSteamClosed([string]$SteamPath, [scriptblock]$Action) {
+    if (-not (Get-Process -Name steam -ErrorAction SilentlyContinue)) { & $Action; return $true }
+    Write-Warn 'Steam has to restart to save the launch option.'
+    $a = Read-Host '  Restart Steam now? [Y/n]'
+    if ($a -match '^[nN]') { return $false }
+    $steamExe = Join-Path $SteamPath 'steam.exe'
+    Start-Process -FilePath $steamExe -ArgumentList '-shutdown'
     Write-Step 'Waiting for Steam to close...'
     if (-not (Wait-Until { -not (Get-Process -Name steam -ErrorAction SilentlyContinue) } 90)) {
         Write-Warn 'Steam did not close within 90 seconds.'
-        return $null
+        return $false
     }
     Start-Sleep -Seconds 2   # let it finish writing its files
+    & $Action
+    Write-Step 'Starting Steam...'
+    Start-Process -FilePath $steamExe
     $true
 }
 
@@ -66,12 +71,6 @@ function Update-LaunchOptions([string]$SteamPath, [scriptblock]$Change) {
     $n
 }
 
-function Restart-SteamIfWanted([string]$SteamPath, $WeClosedIt) {
-    if ($WeClosedIt -ne $true) { return }
-    $a = Read-Host '  Start Steam again? [Y/n]'
-    if ($a -notmatch '^[nN]') { Start-Process -FilePath (Join-Path $SteamPath 'steam.exe') }
-}
-
 function Install-Nap([string]$SteamPath, [string]$GameDir) {
     Confirm-GameClosed
     $scriptPath = Join-Path $GameDir $script:NapScriptName
@@ -88,37 +87,36 @@ function Install-Nap([string]$SteamPath, [string]$GameDir) {
 
     $option = Get-NapLaunchOption $scriptPath
     if ($option.Length -gt 250) { Write-Warn "The launch option is $($option.Length) characters; Steam may cut it off near 259." }
-    $closed = Close-SteamIfRunning $SteamPath
-    if ($null -eq $closed) {
+    $done = Invoke-WithSteamClosed $SteamPath {
+        $n = Update-LaunchOptions $SteamPath { param($old) Add-NapLaunchOption $old $scriptPath }
+        Write-Good "Launch option set for $n Steam account(s)."
+    }
+    if (-not $done) {
         Set-Clipboard -Value $option
         Write-Warn 'Steam was left open, so set the launch option by hand. It is on your clipboard:'
         Write-Host "    $option"
         Write-Step 'Steam > right-click Napoleon > Properties > General > Launch Options > paste.'
         return
     }
-    $n = Update-LaunchOptions $SteamPath { param($old) Add-NapLaunchOption $old $scriptPath }
-    Write-Good "Launch option set for $n Steam account(s)."
-    Restart-SteamIfWanted $SteamPath $closed
     Write-Host ''
     Write-Good 'Done. Start Napoleon from Steam: it opens borderless fullscreen on your main monitor.'
 }
 
 function Uninstall-Nap([string]$SteamPath, [string]$GameDir) {
     Confirm-GameClosed
-    $closed = Close-SteamIfRunning $SteamPath
-    if ($null -eq $closed) {
-        Write-Warn 'Steam was left open, so remove the launch option by hand:'
-        Write-Step 'Steam > right-click Napoleon > Properties > General > Launch Options > clear the powershell part.'
-    } else {
+    $done = Invoke-WithSteamClosed $SteamPath {
         $n = Update-LaunchOptions $SteamPath { param($old) Remove-NapLaunchOption $old }
         Write-Good "Launch option removed for $n Steam account(s)."
+    }
+    if (-not $done) {
+        Write-Warn 'Steam was left open, so remove the launch option by hand:'
+        Write-Step 'Steam > right-click Napoleon > Properties > General > Launch Options > clear the conhost/powershell part.'
     }
     $scriptPath = Join-Path $GameDir $script:NapScriptName
     if (Test-Path -LiteralPath $scriptPath) { Remove-Item -LiteralPath $scriptPath; Write-Good 'Launch script removed.' }
     $prefs = Get-NapPrefsPath
     $was = Get-NapPref 'gfx_fullscreen' "$prefs.borderless-backup"
     if ($was) { Set-NapPrefs @{ gfx_fullscreen = $was } | Out-Null; Write-Good "Fullscreen setting put back to '$was'." }
-    if ($null -ne $closed) { Restart-SteamIfWanted $SteamPath $closed }
     Write-Host ''
     Write-Good 'Uninstalled.'
 }
