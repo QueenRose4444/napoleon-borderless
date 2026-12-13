@@ -45,8 +45,7 @@ function Get-InstalledVersion([string]$GameDir) {
 
 # ---- the old v0.1.x method: a Steam launch option running napoleon-borderless.ps1 ----------------
 
-function Test-OldMethod([string]$SteamPath, [string]$GameDir) {
-    if (Test-Path -LiteralPath (Join-Path $GameDir $script:NapScriptName)) { return $true }
+function Test-OldLaunchOption([string]$SteamPath) {
     foreach ($f in Get-SteamConfigFiles $SteamPath) {
         if ([IO.File]::ReadAllText($f).Contains($script:NapScriptName)) { return $true }
     }
@@ -92,16 +91,18 @@ function Remove-OldLaunchOptions([string]$SteamPath) {
 }
 
 function Remove-OldMethod([string]$SteamPath, [string]$GameDir) {
-    if (-not (Test-OldMethod $SteamPath $GameDir)) { return }
-    Write-Host ''
-    Write-Warn 'The older version (a Steam launch option) is still set up. It is not needed any more.'
-    $done = Invoke-WithSteamClosed $SteamPath {
-        $n = Remove-OldLaunchOptions $SteamPath
-        Write-Good "Old launch option removed ($n Steam account(s))."
-    }
-    if (-not $done) {
-        Write-Warn 'Steam was left open, so remove it by hand:'
-        Write-Step 'Steam > right-click Napoleon > Properties > General > Launch Options > delete the conhost/powershell text.'
+    # Only the launch option needs Steam closed; a leftover script file is just deleted.
+    if (Test-OldLaunchOption $SteamPath) {
+        Write-Host ''
+        Write-Warn 'The older version (a Steam launch option) is still set up. It is not needed any more.'
+        $done = Invoke-WithSteamClosed $SteamPath {
+            $n = Remove-OldLaunchOptions $SteamPath
+            Write-Good "Old launch option removed ($n Steam account(s))."
+        }
+        if (-not $done) {
+            Write-Warn 'Steam was left open, so remove it by hand:'
+            Write-Step 'Steam > right-click Napoleon > Properties > General > Launch Options > delete the conhost/powershell text.'
+        }
     }
     $oldScript = Join-Path $GameDir $script:NapScriptName
     if (Test-Path -LiteralPath $oldScript) { Remove-Item -LiteralPath $oldScript; Write-Good "Removed $($script:NapScriptName)." }
@@ -133,8 +134,10 @@ function Get-ReleaseFiles($Release) {
     Write-Step "Downloading $($Release.Zip.name)..."
     $ProgressPreference = 'SilentlyContinue'
     Invoke-WebRequest -Uri $Release.Zip.browser_download_url -OutFile $zipPath -Headers $headers -UseBasicParsing
-    $want = ((Invoke-WebRequest -Uri $Release.Sha.browser_download_url -Headers $headers -UseBasicParsing).Content |
-        ForEach-Object { if ($_ -is [byte[]]) { [Text.Encoding]::ASCII.GetString($_) } else { $_ } }).Trim().Split(' ')[0]
+    # GitHub serves the .sha256 as application/octet-stream, so save it and read it as text.
+    $shaPath = Join-Path $tmp $Release.Sha.name
+    Invoke-WebRequest -Uri $Release.Sha.browser_download_url -OutFile $shaPath -Headers $headers -UseBasicParsing
+    $want = ([IO.File]::ReadAllText($shaPath).Trim() -split '\s+')[0]
     $got = (Get-FileHash -Algorithm SHA256 -LiteralPath $zipPath).Hash
     if ($got -ne $want.ToUpper()) { Stop-Installer "Download check failed (SHA-256 $got, expected $want). Nothing was changed." }
     Write-Good 'Download checked (SHA-256 matches).'
