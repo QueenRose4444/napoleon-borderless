@@ -1,9 +1,10 @@
-# Tests the VDF, prefs and launch-option modules on copies. Never touches the real files.
-# Run:  powershell -ExecutionPolicy Bypass -File tests\test-modules.ps1 [path to a localconfig.vdf to copy] [path to a prefs file to copy]
-param([string]$RealVdf, [string]$RealPrefs)
+# Tests the VDF and launch-option modules on copies (the installer uses them to remove the old
+# v0.1.x launch option). Never touches the real files.
+# Run:  powershell -ExecutionPolicy Bypass -File tests\test-modules.ps1 [path to a localconfig.vdf to copy]
+param([string]$RealVdf)
 $ErrorActionPreference = 'Stop'
 $src = Join-Path (Split-Path $PSScriptRoot) 'src'
-. (Join-Path $src 'prefs.ps1'); . (Join-Path $src 'vdf.ps1'); . (Join-Path $src 'steam.ps1')
+. (Join-Path $src 'vdf.ps1'); . (Join-Path $src 'steam.ps1')
 $fail = 0
 function Check([string]$Name, [bool]$Ok) { if ($Ok) { Write-Host "ok   $Name" } else { Write-Host "FAIL $Name" -ForegroundColor Red; $script:fail++ } }
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ("nap-test-" + [guid]::NewGuid().ToString('N'))
@@ -65,21 +66,6 @@ if ($RealVdf) {
         Check 'real config: other apps untouched' ($countNew -eq $countReal)
     }
     Check 'real config: uninstall leaves the other options' ((Get-VdfValue $back $path 'LaunchOptions') -eq (Remove-NapLaunchOption $before))
-}
-
-# 5. The real prefs, copied: UTF-16 kept, values set.
-if ($RealPrefs) {
-    $pc = Join-Path $tmp 'preferences.script.txt'; Copy-Item -LiteralPath $RealPrefs -Destination $pc
-    $orig = [IO.File]::ReadAllText($pc, [Text.Encoding]::Unicode)
-    Set-NapPrefs @{ gfx_fullscreen = 'false'; x_res = 2560; y_res = 1440; x_pos = 0; y_pos = 0 } $pc | Out-Null
-    $b = [IO.File]::ReadAllBytes($pc)
-    Check 'prefs: still UTF-16 LE with BOM' ($b[0] -eq 255 -and $b[1] -eq 254)
-    Check 'prefs: values set' ((Get-NapPref 'gfx_fullscreen' $pc) -eq 'false' -and (Get-NapPref 'x_res' $pc) -eq '2560' -and (Get-NapPref 'y_res' $pc) -eq '1440')
-    $after = [IO.File]::ReadAllText($pc, [Text.Encoding]::Unicode)
-    $lines0 = $orig -split "`n"; $lines1 = $after -split "`n"
-    $changed = @(for ($i = 0; $i -lt $lines0.Count; $i++) { if ($lines0[$i] -ne $lines1[$i]) { $lines0[$i].Split(' ')[0] } })
-    Check "prefs: only those lines changed ($($changed -join ', '))" ($lines0.Count -eq $lines1.Count -and -not ($changed | Where-Object { $_ -notin 'gfx_fullscreen', 'x_res', 'y_res', 'x_pos', 'y_pos' }))
-    Check 'prefs: comments kept' ($after -match 'gfx_fullscreen false; # gfx_fullscreen <bool>')
 }
 
 Remove-Item -LiteralPath $tmp -Recurse -Force

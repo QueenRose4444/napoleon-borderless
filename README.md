@@ -1,35 +1,111 @@
 # Napoleon: Total War - Borderless Fullscreen
 
-Makes the Steam version of Napoleon: Total War (Definitive Edition) run as a borderless window
-that fills your main monitor, so alt-tab is instant and a second screen works normally.
+Fixes for the Steam version of Napoleon: Total War (Definitive Edition):
 
-## Install
+- **Fullscreen becomes borderless fullscreen.** Alt-tab is instant, a second monitor works normally,
+  and the game no longer minimises itself when you click away.
+- **Alt-tab no longer pauses the game.** In the game's own Fullscreen, alt-tab minimises the game and
+  it stops completely, which in multiplayer stops the battle for everyone. With this it keeps running.
+- **Keeps running when minimised** (in Windowed mode too). Use the game's own pause in single player.
+- **Windowed at your monitor's resolution** also loses its frame (the same result as Fullscreen).
+- **The mouse stays inside the game** while it is in front, so edge scrolling works with two monitors.
+  It is let go as soon as you alt-tab.
 
-1. Download `Napoleon-Borderless.bat` from the [latest release](../../releases/latest) and close the game.
-2. Double-click `Napoleon-Borderless.bat` and choose **1**. (Windows may warn about a downloaded
-   script: it is plain text, so you can open it in Notepad and read it first.)
-3. If Steam is open it asks to restart it (Steam only saves launch options while closed).
-   If you say no, the launch option is put on your clipboard to paste yourself.
-4. Start Napoleon from Steam as usual.
+It only changes how the game's window behaves. No game data is touched, so you can still play
+multiplayer with friends who do not have it.
 
-Run it again and choose **2** to uninstall. Updating from an older version: run the new one and choose **1**.
+## Install (easy way)
 
-## What it does
+1. Close the game.
+2. Download **`Napoleon-Borderless.bat`** from the [latest release](../../releases/latest).
+3. Double-click it and choose **1**. It finds the game through Steam, downloads the latest version
+   from this page's releases, checks the download (SHA-256) and copies it into the game folder.
+   Windows may warn about a downloaded script: it is plain text, so you can open it in Notepad and
+   read it first.
+4. Start Napoleon from Steam as usual. In **Options > Graphics** use **Fullscreen**
+   (or Windowed at your monitor's resolution).
 
-- Copies `napoleon-borderless.ps1` into the game folder.
-- Sets the game's Steam launch option to
-  `"C:\Windows\System32\conhost.exe" --headless "C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe" -nop -ep bypass -f "<game folder>\napoleon-borderless.ps1" %command%`
-  (full paths because Steam needs them; `conhost --headless` so no PowerShell window shows, even with Windows Terminal as the default terminal)
-  (any launch options you already had are kept after it).
-- Each launch, that script sets the game to windowed at your main monitor's resolution, starts it,
-  removes the window frame and fits it to the main monitor, and keeps it that way until the game quits.
-- Backups: `localconfig.vdf.borderless-backup` (Steam) and `preferences.script.txt.borderless-backup` (game settings).
-- Uninstall removes the launch option and the script and puts the fullscreen setting back.
+Run the .bat again to update (**1**), uninstall (**2**) or open the game folder (**3**).
 
-No game files are changed. Nothing runs except when you start the game.
+Updating from v0.1.x (the Steam launch option version): just choose **1**. It removes the old launch
+option for you (Steam has to restart for that, it asks first).
+
+## Install by hand
+
+1. Download `napoleon-fixes-<version>.zip` from the [latest release](../../releases/latest) and unzip it.
+2. Close the game. Open the game folder from Steam: in your **Library** list on the left,
+   **right-click Napoleon > Manage > Browse local files**.
+
+   ![Steam library: right-click Total War: NAPOLEON, then Manage, then Browse local files](images/steam-browse-local-files.png)
+
+   Or: right-click Napoleon > **Properties... > Installed Files > Browse...**
+
+   ![Steam Properties: Installed Files, then Browse](images/steam-properties-installed-files.png)
+
+3. Copy `dinput8.dll` and `napoleon-fixes.ini` into that folder (next to `Napoleon.exe`).
+4. Start the game as usual.
+
+Uninstall: delete `dinput8.dll`, `napoleon-fixes.ini` and `napoleon-fixes.log` from the game folder.
+
+## Settings
+
+Open `napoleon-fixes.ini` (in the game folder) in Notepad. Every fix can be turned off with
+`true` / `false`; changes apply the next time the game starts. The installer keeps your settings when
+it updates.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `fullscreen_as_borderless` | true | The game's Fullscreen becomes borderless fullscreen |
+| `keep_running_minimised` | true | The game keeps running while minimised |
+| `borderless_windowed` | true | Windowed at the monitor's resolution loses its frame |
+| `stretch_to_monitor` | true | Borderless fullscreen at a lower resolution fills the monitor |
+| `confine_cursor` | true | The mouse stays inside the game while it is in front |
+| `log` | true | Writes `napoleon-fixes.log` next to the game |
+
+If something goes wrong, `napoleon-fixes.log` says what was fixed and what failed. Attach it to an issue.
+
+## Measured
+
+Frames the game ran per 2 seconds on the main menu (one PC, 2026-12-13):
+
+| | in front | minimised | behind other windows |
+|---|---|---|---|
+| Game's own Fullscreen | ~3000 | 0 | 0 |
+| Game's own Windowed | ~2200 | 0 | ~2200 |
+| With this fix | ~2100 | ~2000 | ~2000 |
+
+0 means the game has stopped. In multiplayer, that is the pause everyone else sees.
+
+## Notes
+
+- Needs Windows 10 or 11 and the current Steam version of the game. If a game update changes the
+  parts it relies on, it switches those fixes off by itself (the log says which) instead of breaking.
+- Another mod that also uses a `dinput8.dll` cannot be installed at the same time. The installer asks
+  before replacing one, keeps it as `dinput8.dll.other-mod-backup`, and puts it back on uninstall.
+- It cannot fix a friend who does not have it: if they alt-tab out of the game's own Fullscreen,
+  the game still pauses for everyone. Give them this, or have them play Windowed and not minimise.
+
+## How it works
+
+`dinput8.dll` is loaded by the game at start (the game uses DirectInput, and Windows looks in the
+game folder first). It forwards everything to the real `dinput8.dll` in System32, and on the side:
+
+- creates the game's Direct3D 9 device as a windowed device when the game asks for exclusive
+  fullscreen, and makes the fullscreen window a borderless popup over the monitor;
+- stops the game's focus-loss handler from minimising the window and resetting the display mode;
+- hides "minimised" from the game's frame loop, so it keeps updating.
+
+Each change hooks one call made from one known place in `Napoleon.exe`. Those places are checked
+against the exe's bytes at start, and any that do not match are left alone.
 
 ## Building
 
-`powershell -ExecutionPolicy Bypass -File build.ps1` builds `dist/` from `src/`.
-Tests: `tests/test-modules.ps1` (VDF, prefs and launch option logic, on copies), `tests/test-launch.ps1`
-(the launch option run the way Steam runs it, with a stand-in script) and `tests/test-bat.ps1` (the built .bat).
+- `dll/`: the fix itself (Rust). Needs the `i686-pc-windows-msvc` target
+  (`rustup target add i686-pc-windows-msvc`) and Visual Studio's C++ build tools.
+  `powershell -ExecutionPolicy Bypass -File dll\build.ps1` runs the tests and makes
+  `dll/dist/napoleon-fixes-<version>.zip` and its `.sha256`.
+- `build.ps1`: builds `dist/Napoleon-Borderless.bat` from `src/`.
+- Tests: `tests/test-modules.ps1` (Steam config logic, on copies) and `tests/test-bat.ps1` (the built .bat).
+
+A release has three files: `Napoleon-Borderless.bat`, `napoleon-fixes-<version>.zip` and
+`napoleon-fixes-<version>.zip.sha256`.

@@ -1,0 +1,6 @@
+[build]
+target = "i686-pc-windows-msvc"
+
+[target.i686-pc-windows-msvc]
+# Static CRT so the DLL needs no VC++ runtime.
+rustflags = ["-C", "target-feature=+crt-static"]
