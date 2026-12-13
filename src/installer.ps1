@@ -1,15 +1,22 @@
 # --- installer.ps1: the menu the .bat shows ----------------------------------------------------
 # Installs napoleon-fixes (dinput8.dll + napoleon-fixes.ini) into the game folder from the latest
 # GitHub release, checking its SHA-256. Also removes the old v0.1.x launch-option method.
+#
+# The same file is built into two .bat files. build.ps1 puts `$script:NapTest = $true` in front of it
+# for Napoleon-Borderless-TEST.bat, which installs the newest pre-release instead of the latest
+# release, backs up what was installed first, and can go back to it. Tests set `$script:NapNoMain`
+# so that loading this file does not show the menu.
 
 $ErrorActionPreference = 'Stop'
-$Host.UI.RawUI.WindowTitle = 'Napoleon: Total War - Borderless Fullscreen'
+if ($null -eq $script:NapTest) { $script:NapTest = $false }
 $script:NapRepo = 'QueenRose4444/napoleon-borderless'
 $script:NapDll = 'dinput8.dll'
 $script:NapIni = 'napoleon-fixes.ini'
 $script:NapLog = 'napoleon-fixes.log'
 $script:NapVersionFile = 'napoleon-fixes.version'
 $script:NapOtherDllBackup = 'dinput8.dll.other-mod-backup'
+$script:NapBeforeTestDir = 'napoleon-fixes-before-test'
+$script:NapTestLog = 'napoleon-fixes-test.log'
 
 function Write-Step([string]$Text) { Write-Host "  $Text" }
 function Write-Good([string]$Text) { Write-Host "  $Text" -ForegroundColor Green }
@@ -110,19 +117,47 @@ function Remove-OldMethod([string]$SteamPath, [string]$GameDir) {
 
 # ---- download ----------------------------------------------------------------------------------
 
-function Get-LatestRelease {
+function Invoke-GitHubApi([string]$Path, [string]$What) {
     # Windows PowerShell 5.1 may default to TLS 1.0, which GitHub refuses.
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
     $headers = @{ 'User-Agent' = 'napoleon-borderless-installer'; 'Accept' = 'application/vnd.github+json' }
     try {
-        $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/$($script:NapRepo)/releases/latest" -Headers $headers
+        Invoke-RestMethod -Uri "https://api.github.com/repos/$($script:NapRepo)/$Path" -Headers $headers
     } catch {
-        Stop-Installer "Could not reach GitHub to download the latest version: $($_.Exception.Message)"
+        Stop-Installer "Could not reach GitHub to download $What`: $($_.Exception.Message)"
     }
-    $zip = $rel.assets | Where-Object { $_.name -like 'napoleon-fixes-*.zip' } | Select-Object -First 1
-    $sha = $rel.assets | Where-Object { $_.name -eq "$($zip.name).sha256" } | Select-Object -First 1
-    if (-not $zip -or -not $sha) { Stop-Installer "The latest release ($($rel.tag_name)) has no napoleon-fixes zip and checksum." }
-    [pscustomobject]@{ Tag = $rel.tag_name; Zip = $zip; Sha = $sha }
+}
+
+# The zip and checksum assets of one release, or $null when it lacks either.
+function Get-ReleaseAssets($Rel) {
+    $zip = $Rel.assets | Where-Object { $_.name -like 'napoleon-fixes-*.zip' } | Select-Object -First 1
+    $sha = $Rel.assets | Where-Object { $_.name -eq "$($zip.name).sha256" } | Select-Object -First 1
+    if (-not $zip -or -not $sha) { return $null }
+    [pscustomobject]@{ Tag = $Rel.tag_name; Zip = $zip; Sha = $sha }
+}
+
+function Get-LatestRelease {
+    $rel = Invoke-GitHubApi 'releases/latest' 'the latest version'
+    $r = Get-ReleaseAssets $rel
+    if (-not $r) { Stop-Installer "The latest release ($($rel.tag_name)) has no napoleon-fixes zip and checksum." }
+    $r
+}
+
+# The newest pre-release that has the zip and checksum (the list is newest first). No tag is
+# hard-coded, so later test builds work with the same .bat.
+function Select-TestRelease($Releases) {
+    foreach ($rel in @($Releases)) {
+        if (-not $rel.prerelease -or $rel.draft) { continue }
+        $r = Get-ReleaseAssets $rel
+        if ($r) { return $r }
+    }
+    $null
+}
+
+function Get-TestRelease {
+    $r = Select-TestRelease (Invoke-GitHubApi 'releases?per_page=30' 'the newest test build')
+    if (-not $r) { Stop-Installer 'No test build is published right now (no pre-release with a napoleon-fixes zip and checksum).' }
+    $r
 }
 
 # Downloads, checks the SHA-256 and unpacks. Returns the folder with the files.
@@ -149,19 +184,32 @@ function Get-ReleaseFiles($Release) {
 
 # ---- menu actions ------------------------------------------------------------------------------
 
+# Asks before replacing another mod's dinput8.dll and keeps it as dinput8.dll.other-mod-backup.
+# Returns $false when the user says no (nothing was changed).
+function Resolve-OtherModDll([string]$GameDir) {
+    $dll = Join-Path $GameDir $script:NapDll
+    if ((Test-Path -LiteralPath $dll) -and -not (Test-OurDll $dll)) {
+        Write-Warn 'Another mod already uses a dinput8.dll in the game folder. Only one can be there.'
+        $a = Read-Host '  Replace it? It is kept as dinput8.dll.other-mod-backup [y/N]'
+        if ($a -notmatch '^[yY]') { Write-Step 'Nothing changed.'; return $false }
+        Copy-Item -LiteralPath $dll -Destination (Join-Path $GameDir $script:NapOtherDllBackup) -Force
+    }
+    $true
+}
+
 function Install-Nap([string]$SteamPath, [string]$GameDir) {
     Confirm-GameClosed
+    if ($script:NapTest) { Install-NapTest $GameDir; return }
+    if (Test-Path -LiteralPath (Join-Path $GameDir $script:NapBeforeTestDir)) {
+        Write-Warn "A test build backup is in the game folder ($($script:NapBeforeTestDir)\). The settings file may still be the test one."
+        Write-Step 'To go back to what you had before the test, run Napoleon-Borderless-TEST.bat and choose 2.'
+    }
     $rel = Get-LatestRelease
     Write-Step "Latest version: $($rel.Tag)"
     $files = Get-ReleaseFiles $rel
 
     $dll = Join-Path $GameDir $script:NapDll
-    if ((Test-Path -LiteralPath $dll) -and -not (Test-OurDll $dll)) {
-        Write-Warn 'Another mod already uses a dinput8.dll in the game folder. Only one can be there.'
-        $a = Read-Host '  Replace it? It is kept as dinput8.dll.other-mod-backup [y/N]'
-        if ($a -notmatch '^[yY]') { Write-Step 'Nothing changed.'; return }
-        Copy-Item -LiteralPath $dll -Destination (Join-Path $GameDir $script:NapOtherDllBackup) -Force
-    }
+    if (-not (Resolve-OtherModDll $GameDir)) { return }
     Copy-Item -LiteralPath (Join-Path $files $script:NapDll) -Destination $dll -Force
     Write-Good "Installed $($script:NapDll)."
 
@@ -182,8 +230,114 @@ function Install-Nap([string]$SteamPath, [string]$GameDir) {
     Write-Step 'both are now borderless, and alt-tab no longer pauses the game.'
 }
 
+# ---- test builds (Napoleon-Borderless-TEST.bat) -------------------------------------------------
+
+# One line saying what is in the game folder, for the before / now lines.
+function Get-NapSummary([string]$GameDir) {
+    $dll = Join-Path $GameDir $script:NapDll
+    $d = if (-not (Test-Path -LiteralPath $dll)) { 'no dinput8.dll' }
+         elseif (Test-OurDll $dll) { 'napoleon-fixes dinput8.dll' }
+         else { 'another mod''s dinput8.dll' }
+    $v = Join-Path $GameDir $script:NapVersionFile
+    $vt = if (Test-Path -LiteralPath $v) { ', version ' + ([IO.File]::ReadAllText($v)).Trim() } else { '' }
+    $i = if (Test-Path -LiteralPath (Join-Path $GameDir $script:NapIni)) { ', settings file' } else { ', no settings file' }
+    $d + $vt + $i
+}
+
+# Keeps napoleon-fixes.log as napoleon-fixes-test.log (-2, -3... if that name is taken).
+function Save-NapTestLog([string]$GameDir) {
+    $log = Join-Path $GameDir $script:NapLog
+    if (-not (Test-Path -LiteralPath $log)) { return }
+    $name = $script:NapTestLog; $n = 2
+    while (Test-Path -LiteralPath (Join-Path $GameDir $name)) {
+        $name = [IO.Path]::GetFileNameWithoutExtension($script:NapTestLog) + "-$n" + [IO.Path]::GetExtension($script:NapTestLog); $n++
+    }
+    Move-Item -LiteralPath $log -Destination (Join-Path $GameDir $name)
+    Write-Good "Kept the log as $name (send it if asked)."
+}
+
+function Install-NapTest([string]$GameDir) {
+    $rel = Get-TestRelease
+    Write-Step "Newest test build: $($rel.Tag)"
+    $files = Get-ReleaseFiles $rel
+    foreach ($f in @($script:NapDll, $script:NapIni)) {
+        if (-not (Test-Path -LiteralPath (Join-Path $files $f))) { Stop-Installer "The test download has no $f. Nothing was changed." }
+    }
+    if (-not (Resolve-OtherModDll $GameDir)) { return }
+
+    $before = Get-NapSummary $GameDir
+    $backup = Join-Path $GameDir $script:NapBeforeTestDir
+    if (Test-Path -LiteralPath $backup) {
+        Write-Step "Your backup from before the first test build is already in $($script:NapBeforeTestDir)\ (kept as it is)."
+    } else {
+        New-Item -ItemType Directory -Path $backup | Out-Null
+        $kept = @()
+        foreach ($f in @($script:NapDll, $script:NapIni, $script:NapVersionFile)) {
+            $p = Join-Path $GameDir $f
+            if (Test-Path -LiteralPath $p) { Copy-Item -LiteralPath $p -Destination (Join-Path $backup $f); $kept += $f }
+        }
+        $what = if ($kept) { $kept -join ', ' } else { 'nothing was installed' }
+        Write-Good "Backed up what you have now into $($script:NapBeforeTestDir)\ ($what)."
+    }
+
+    Copy-Item -LiteralPath (Join-Path $files $script:NapDll) -Destination (Join-Path $GameDir $script:NapDll) -Force
+    Write-Good "Installed the test $($script:NapDll)."
+    Copy-Item -LiteralPath (Join-Path $files $script:NapIni) -Destination (Join-Path $GameDir $script:NapIni) -Force
+    Write-Good "Installed the test $($script:NapIni) (its test settings are switched on)."
+    [IO.File]::WriteAllText((Join-Path $GameDir $script:NapVersionFile), $rel.Tag)
+    Remove-Item -LiteralPath (Split-Path $files) -Recurse -Force -ErrorAction SilentlyContinue
+
+    Write-Host ''
+    Write-Step "Before: $before"
+    Write-Step "Now:    $(Get-NapSummary $GameDir)"
+    Write-Host ''
+    Write-Good 'Done. Start Napoleon as usual and play the test.'
+    Write-Step 'To go back to what you had: run this .bat again and choose 2.'
+}
+
+# Puts back what the test install replaced and removes what it added.
+function Restore-NapBeforeTest([string]$GameDir) {
+    $backup = Join-Path $GameDir $script:NapBeforeTestDir
+    Write-Step "Before: $(Get-NapSummary $GameDir)"
+    foreach ($f in @($script:NapDll, $script:NapIni, $script:NapVersionFile)) {
+        $b = Join-Path $backup $f; $p = Join-Path $GameDir $f
+        if (Test-Path -LiteralPath $b) {
+            Copy-Item -LiteralPath $b -Destination $p -Force
+            Write-Good "Put back your $f."
+        } elseif (Test-Path -LiteralPath $p) {
+            Remove-Item -LiteralPath $p
+            Write-Good "Removed $f (you did not have one before the test)."
+        }
+    }
+    # The other mod's dll is back as dinput8.dll, so the copy made at test install is not needed.
+    $dll = Join-Path $GameDir $script:NapDll; $other = Join-Path $GameDir $script:NapOtherDllBackup
+    if ((Test-Path -LiteralPath $dll) -and (Test-Path -LiteralPath $other) -and -not (Test-OurDll $dll) -and
+        ((Get-FileHash -Algorithm SHA256 -LiteralPath $dll).Hash -eq (Get-FileHash -Algorithm SHA256 -LiteralPath $other).Hash)) {
+        Remove-Item -LiteralPath $other
+    }
+    Save-NapTestLog $GameDir
+    Remove-Item -LiteralPath $backup -Recurse -Force
+    Write-Good "Removed the backup folder ($($script:NapBeforeTestDir)\)."
+}
+
+# Says plainly which state the game folder is in.
+function Write-NapStateNow([string]$GameDir) {
+    $dll = Join-Path $GameDir $script:NapDll
+    $ver = Get-InstalledVersion $GameDir
+    Write-Host ''
+    if (-not (Test-Path -LiteralPath $dll)) { Write-Good 'You are now back to having no dinput8.dll (nothing installed).' }
+    elseif (-not (Test-OurDll $dll)) { Write-Good 'You are now back to your other mod''s dinput8.dll.' }
+    elseif ($ver -and $ver -notlike 'installed*') { Write-Good "You are now back to $ver." }
+    else { Write-Good 'You are now back to the napoleon-fixes you had before (version unknown).' }
+}
+
 function Uninstall-Nap([string]$SteamPath, [string]$GameDir) {
     Confirm-GameClosed
+    if ($script:NapTest -and (Test-Path -LiteralPath (Join-Path $GameDir $script:NapBeforeTestDir))) {
+        Restore-NapBeforeTest $GameDir
+        Write-NapStateNow $GameDir
+        return
+    }
     $dll = Join-Path $GameDir $script:NapDll
     if (Test-OurDll $dll) {
         Remove-Item -LiteralPath $dll
@@ -193,35 +347,64 @@ function Uninstall-Nap([string]$SteamPath, [string]$GameDir) {
     } elseif (Test-Path -LiteralPath $dll) {
         Write-Warn 'The dinput8.dll in the game folder belongs to another mod: left alone.'
     }
-    foreach ($f in @($script:NapIni, $script:NapLog, $script:NapVersionFile)) {
+    # The test .bat keeps the log (as napoleon-fixes-test.log) so it can still be sent.
+    $remove = @($script:NapIni, $script:NapVersionFile)
+    if (-not $script:NapTest) { $remove += $script:NapLog }
+    foreach ($f in $remove) {
         $p = Join-Path $GameDir $f
         if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p }
     }
+    if ($script:NapTest) { Save-NapTestLog $GameDir }
     Remove-OldMethod $SteamPath $GameDir
     Write-Host ''
-    Write-Good 'Uninstalled.'
+    Write-Good $(if ($script:NapTest) { 'Test build removed. (There was no backup, so this is a normal uninstall.)' } else { 'Uninstalled.' })
 }
 
-Write-Host ''
-Write-Host '  Napoleon: Total War - Borderless Fullscreen' -ForegroundColor Cyan
-Write-Host '  ------------------------------------------'
-$steam = Get-SteamPath
-if (-not $steam) { Stop-Installer 'Steam was not found.' }
-$game = Find-NapGameDir $steam
-if (-not $game) { Stop-Installer 'Napoleon: Total War (Steam app 34030) was not found in any Steam library.' }
-Write-Step "Game: $game"
-$installed = Get-InstalledVersion $game
-Write-Step ('Installed: ' + $(if ($installed) { $installed } else { 'no' }))
-Write-Host ''
-Write-Step '[1] Install or update (downloads the latest version)'
-Write-Step '[2] Uninstall'
-Write-Step '[3] Open the game folder'
-Write-Step '[Q] Quit'
-$choice = Read-Host '  Choose'
-switch -Regex ($choice) {
-    '^1' { Install-Nap $steam $game }
-    '^2' { Uninstall-Nap $steam $game }
-    '^3' { Start-Process explorer.exe -ArgumentList "`"$game`"" }
-    default { Write-Step 'Nothing changed.' }
+function Open-NapLog([string]$GameDir) {
+    $log = @($script:NapLog, $script:NapTestLog) | ForEach-Object { Join-Path $GameDir $_ } | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+    if (-not $log) { Write-Step 'There is no log yet. It is written when the game starts.'; return }
+    Start-Process notepad.exe -ArgumentList "`"$log`""
 }
-exit 0
+
+function Invoke-NapMenu {
+    $title = 'Napoleon: Total War - Borderless Fullscreen'
+    if ($script:NapTest) { $title += ' - TEST BUILD' }
+    $Host.UI.RawUI.WindowTitle = $title
+    Write-Host ''
+    Write-Host "  $title" -ForegroundColor Cyan
+    Write-Host ('  ' + ('-' * $title.Length))
+    if ($script:NapTest) {
+        Write-Warn 'This installs the newest pre-release, for testing multiplayer connection fixes.'
+        Write-Step 'It backs up what you have first; choose 2 to go back to it.'
+    }
+    $steam = Get-SteamPath
+    if (-not $steam) { Stop-Installer 'Steam was not found.' }
+    $game = Find-NapGameDir $steam
+    if (-not $game) { Stop-Installer 'Napoleon: Total War (Steam app 34030) was not found in any Steam library.' }
+    Write-Step "Game: $game"
+    $installed = Get-InstalledVersion $game
+    Write-Step ('Installed: ' + $(if ($installed) { $installed } else { 'no' }))
+    Write-Host ''
+    if ($script:NapTest) {
+        Write-Step '[1] Install test build (backs up what you have first)'
+        Write-Step '[2] Remove test build (go back to what you had)'
+        Write-Step '[3] Open the game folder'
+        Write-Step '[4] Open the log'
+    } else {
+        Write-Step '[1] Install or update (downloads the latest version)'
+        Write-Step '[2] Uninstall'
+        Write-Step '[3] Open the game folder'
+    }
+    Write-Step '[Q] Quit'
+    $choice = Read-Host '  Choose'
+    switch -Regex ($choice) {
+        '^1' { Install-Nap $steam $game }
+        '^2' { Uninstall-Nap $steam $game }
+        '^3' { Start-Process explorer.exe -ArgumentList "`"$game`"" }
+        '^4' { if ($script:NapTest) { Open-NapLog $game } else { Write-Step 'Nothing changed.' } }
+        default { Write-Step 'Nothing changed.' }
+    }
+    exit 0
+}
+
+if (-not $script:NapNoMain) { Invoke-NapMenu }

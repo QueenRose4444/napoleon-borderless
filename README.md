@@ -30,6 +30,28 @@ Run the .bat again to update (**1**), uninstall (**2**) or open the game folder 
 Updating from v0.1.x (the Steam launch option version): just choose **1**. It removes the old launch
 option for you (Steam has to restart for that, it asks first).
 
+## Test builds
+
+A test build is a pre-release (a release marked "pre-release" on GitHub, for example `v0.3.0-test`)
+with fixes that are still being tried, for example for joining a friend's multiplayer game. The normal
+`Napoleon-Borderless.bat` ignores pre-releases, so it never installs one by accident.
+
+To try one, download **`Napoleon-Borderless-TEST.bat`** from the pre-release and double-click it:
+
+- **1** installs the newest pre-release (checked with SHA-256 like the normal one). Before it changes
+  anything it copies what you have now (`dinput8.dll`, `napoleon-fixes.ini`, `napoleon-fixes.version`,
+  whichever exist) into `napoleon-fixes-before-test\` in the game folder. The test's own
+  `napoleon-fixes.ini` is installed, because it has the test settings switched on; your old one is in
+  the backup. Installing another test build later keeps the first backup, so it is always what you had
+  before testing.
+- **2** goes back to what you had: it puts the backed-up files back, removes the test files you did not
+  have before, and deletes the backup folder. The log is kept as `napoleon-fixes-test.log`, so you can
+  still send it. It tells you which state you are in (for example "back to v0.2.1").
+- **3** opens the game folder and **4** opens the log in Notepad.
+
+If you run the normal `Napoleon-Borderless.bat` while a `napoleon-fixes-before-test\` folder exists, it
+warns you about it once and leaves it alone.
+
 ## Install by hand
 
 1. Download `napoleon-fixes-<version>.zip` from the [latest release](../../releases/latest) and unzip it.
@@ -123,8 +145,10 @@ against the exe's bytes at start, and any that do not match are left alone.
   (`rustup target add i686-pc-windows-msvc`) and Visual Studio's C++ build tools.
   `powershell -ExecutionPolicy Bypass -File dll\build.ps1` runs the tests and makes
   `dll/dist/napoleon-fixes-<version>.zip` and its `.sha256`.
-- `build.ps1`: builds `dist/Napoleon-Borderless.bat` from `src/`.
-- Tests: `tests/test-modules.ps1` (Steam config logic, on copies) and `tests/test-bat.ps1` (the built .bat).
+- `build.ps1`: builds `dist/Napoleon-Borderless.bat` and `dist/Napoleon-Borderless-TEST.bat` from `src/`
+  (the same installer; the TEST one only has a flag set).
+- Tests: `tests/test-modules.ps1` (Steam config logic, on copies), `tests/test-testbat.ps1` (the test-build
+  install and remove, on a fake game folder with GitHub stubbed) and `tests/test-bat.ps1` (the built .bat files).
 
 A release has three files: `Napoleon-Borderless.bat`, `napoleon-fixes-<version>.zip` and
 `napoleon-fixes-<version>.zip.sha256`.
