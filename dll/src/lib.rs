@@ -6,8 +6,10 @@
 //! - The game keeps updating while minimised.
 //! - Windowed at the monitor's size becomes borderless.
 //! - The mouse stays inside a borderless game while it is in front.
+//! - Optional (experimental): a log of multiplayer joins, and settings for how the join connects.
 //!
-//! Only presentation changes: no game data, so players without it can still play with players with it.
+//! Only presentation (and, when turned on, the route a join takes) changes: no game data, so players
+//! without it can still play with players with it.
 //! Every real DirectInput call is passed to the system's dinput8.dll.
 
 #![allow(clippy::missing_safety_doc)]
@@ -19,6 +21,7 @@ pub(crate) mod d3d;
 mod ffi;
 mod hooks;
 mod iat;
+mod net;
 mod sites;
 mod state;
 mod stats;
@@ -45,7 +48,11 @@ unsafe fn start() {
     if cfg.log {
         log::open(&dir);
     }
-    log!("napoleon-fixes {VERSION} in {}", exe.display());
+    // The game folder's name and the exe's file name only: the full path can hold the Windows
+    // user name, and the log may be posted publicly.
+    let folder = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let file = exe.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    log!("napoleon-fixes {VERSION} in {folder}\\{file}");
     for w in &warnings {
         log!("settings: {w}");
     }
@@ -62,6 +69,7 @@ unsafe fn start() {
     }
     hooks::install(base);
     d3d::install(base);
+    net::install(base, &cfg.net, cfg.log);
 }
 
 #[no_mangle]

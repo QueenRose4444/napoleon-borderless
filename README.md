@@ -62,6 +62,21 @@ it updates.
 | `confine_cursor` | true | The mouse stays inside the game while it is in front |
 | `log` | true | Writes `napoleon-fixes.log` next to the game |
 
+### Multiplayer connection settings (experimental, untested)
+
+The `[network]` section is for finding out why joining a friend's game sometimes fails with
+"No response from host". These settings are not known to fix anything yet. The defaults are the
+game's own behaviour, except that the log is on.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `net_log` | true | Logs what a join is doing: the game's connection state, each connection attempt and how it ended (for example "timeout during connect"), whether Steam connected directly or through its relay, and Steam's peer-to-peer error. Steam IDs show only their last 4 digits and IP addresses only `a.b.x.x`, so the log can be posted in an issue. Needs `log = true` |
+| `net_poll_ms` | 50 | How often (milliseconds) `net_log` asks Steam about a join that is still connecting (10 to 1000). Settled connections are asked at most every 250 ms |
+| `relay_join` | false | When you join: lets Steam route the connection through its own servers if the two PCs cannot connect directly (the game turns this off). Only the route changes, not the game data. A relayed game may have a little more lag. It also turns relay on for the host's own connection to itself when you host (the game uses the same code). **Untested:** whether a host without this accepts a relayed join, and whether the host also needs `relay_host` |
+| `relay_host` | false | The same for games you host (the connection other players join). Untested, like `relay_join` |
+| `join_window_seconds` | 15 | How long a join may take before "No response from host" (5 to 300; the game's own value is 15) |
+| `socket_timeout_seconds` | 10 | How long each connection attempt may take inside that time (1 to 120; the game's own value is 10) |
+
 If something goes wrong, `napoleon-fixes.log` says what was fixed and what failed. Attach it to an issue.
 
 ## Measured
@@ -94,6 +109,10 @@ game folder first). It forwards everything to the real `dinput8.dll` in System32
   fullscreen, and makes the fullscreen window a borderless popup over the monitor;
 - stops the game's focus-loss handler from minimising the window and resetting the display mode;
 - hides "minimised" from the game's frame loop, so it keeps updating.
+- with `net_log` on, reads the state of the game's Steam join sockets from the game's Steam
+  callback thread (asking Steam at most every `net_poll_ms` while a join is connecting) and logs
+  changes (it does not change them); the other `[network]` settings change the arguments the game
+  passes when it opens those sockets.
 
 Each change hooks one call made from one known place in `Napoleon.exe`. Those places are checked
 against the exe's bytes at start, and any that do not match are left alone.

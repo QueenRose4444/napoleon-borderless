@@ -1,4 +1,4 @@
-Napoleon Fixes 0.2.1  -  for Napoleon: Total War (Steam)
+Napoleon Fixes 0.3.0  -  for Napoleon: Total War (Steam)
 =========================================================
 
 What it does
@@ -37,6 +37,34 @@ Settings
 --------
 Open napoleon-fixes.ini in Notepad. Every fix can be turned off (true / false). Changes apply the
 next time the game starts.
+
+Multiplayer connection settings ([network] in the ini) - EXPERIMENTAL, UNTESTED
+-------------------------------------------------------------------------------
+These are for finding out why joining a friend's game sometimes fails with "No response from
+host". They are not known to fix anything yet. The defaults are the game's own behaviour, except
+that the log is on.
+
+  net_log = true          Writes what a join is doing into napoleon-fixes.log: the game's
+                          connection state, each connection attempt and how it ended (for
+                          example "timeout during connect"), whether Steam connected directly or
+                          through its relay, and Steam's own peer-to-peer error. Steam IDs show
+                          only their last 4 digits and IP addresses only their first two parts
+                          (a.b.x.x), so the log can be posted in a bug report. Needs log = true.
+  net_poll_ms = 50        How often (milliseconds) net_log asks Steam about a join that is still
+                          connecting (10 to 1000). Settled connections: at most every 250 ms.
+  relay_join = false      true: when you join, Steam may route the connection through its own
+                          servers if the two PCs cannot connect directly (the game turns this
+                          off). Only the route changes, not the game data. A relayed game may
+                          have a little more lag. It also turns relay on for the host's own
+                          connection to itself when you host (the game uses the same code).
+                          UNTESTED: whether a host without this accepts a relayed join, and
+                          whether the host also needs relay_host.
+  relay_host = false      true: the same for games you host (the connection other players
+                          join). UNTESTED, like relay_join.
+  join_window_seconds = 15     How long a join may take before "No response from host"
+                               (5 to 300; the game's own value is 15).
+  socket_timeout_seconds = 10  How long each connection attempt may take inside that time
+                               (1 to 120; the game's own value is 10).
 
 If something goes wrong, napoleon-fixes.log (next to Napoleon.exe) says what was fixed and what
 failed. Send that file along with your report.
