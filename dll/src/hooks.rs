@@ -14,6 +14,8 @@ static O_GET_FOCUS: AtomicUsize = AtomicUsize::new(0);
 static O_SHOW_WINDOW: AtomicUsize = AtomicUsize::new(0);
 static O_CHANGE_DISPLAY: AtomicUsize = AtomicUsize::new(0);
 static O_CREATE_WINDOW: AtomicUsize = AtomicUsize::new(0);
+static O_SET_WINDOW_POS: AtomicUsize = AtomicUsize::new(0);
+static LOGGED_NOTOPMOST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 macro_rules! orig {
     ($slot:ident, $ty:ty) => {
@@ -128,15 +130,34 @@ unsafe extern "system" fn create_window_ex(
     hwnd
 }
 
+/// The game's window only. Switching to windowed in the options: see window::before_set_window_pos.
+/// Switching to fullscreen in the game's options ends in SetWindowPos(HWND_TOPMOST). Changing
+/// that in WM_WINDOWPOSCHANGING is not enough (measured: the window came out topmost), so a
+/// borderless fullscreen game window is never made always-on-top here, at the call.
+unsafe extern "system" fn set_window_pos(h: HWND, mut after: HWND, x: i32, y: i32, cx: i32, cy: i32, f: u32) -> BOOL {
+    if h != game_hwnd() || h == 0 {
+        return orig!(O_SET_WINDOW_POS, unsafe extern "system" fn(HWND, HWND, i32, i32, i32, i32, u32) -> BOOL)(h, after, x, y, cx, cy, f);
+    }
+    let (x, y, cx, cy, f) = window::before_set_window_pos(h, x, y, cx, cy, f);
+    if after == HWND_TOPMOST && borderless_fullscreen() {
+        after = HWND_NOTOPMOST;
+        if !LOGGED_NOTOPMOST.swap(true, Ordering::Relaxed) {
+            crate::log!("window: game asked for always-on-top: kept a normal window");
+        }
+    }
+    orig!(O_SET_WINDOW_POS, unsafe extern "system" fn(HWND, HWND, i32, i32, i32, i32, u32) -> BOOL)(h, after, x, y, cx, cy, f)
+}
+
 /// Installs every user32 hook on the game's import table. Failures are logged and skipped.
 pub unsafe fn install(exe: HMODULE) {
-    let list: [(&str, usize, &AtomicUsize); 6] = [
+    let list: [(&str, usize, &AtomicUsize); 7] = [
         ("IsIconic", is_iconic as *const () as usize, &O_IS_ICONIC),
         ("GetActiveWindow", get_active_window as *const () as usize, &O_GET_ACTIVE),
         ("GetFocus", get_focus as *const () as usize, &O_GET_FOCUS),
         ("ShowWindow", show_window as *const () as usize, &O_SHOW_WINDOW),
         ("ChangeDisplaySettingsW", change_display_settings as *const () as usize, &O_CHANGE_DISPLAY),
         ("CreateWindowExW", create_window_ex as *const () as usize, &O_CREATE_WINDOW),
+        ("SetWindowPos", set_window_pos as *const () as usize, &O_SET_WINDOW_POS),
     ];
     for (name, f, slot) in list {
         // Store the original first: the game may call through the slot the moment it changes.

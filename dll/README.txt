@@ -1,4 +1,4 @@
-Napoleon Fixes 0.2.0  -  for Napoleon: Total War (Steam)
+Napoleon Fixes 0.2.1  -  for Napoleon: Total War (Steam)
 =========================================================
 
 What it does

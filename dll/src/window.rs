@@ -16,6 +16,7 @@ static CLIPPED: AtomicBool = AtomicBool::new(false);
 /// posted to the window does not work: the game's loop does not deliver it (seen 2026-12-13).
 static NEED_ENFORCE: AtomicBool = AtomicBool::new(true);
 static LOGGED_BORDERLESS: AtomicBool = AtomicBool::new(false);
+static LOGGED_UNTOPMOST: AtomicBool = AtomicBool::new(false);
 /// A minimise the game was not told about; its matching restore is hidden too.
 static HID_MINIMISE: AtomicBool = AtomicBool::new(false);
 /// The client size (WM_SIZE lParam) of the last WM_SIZE the game was shown.
@@ -102,9 +103,11 @@ unsafe fn enforce(h: HWND) {
             let r = window_rect(h);
             let cl = client_rect(h);
             let m = monitor_rect(h);
-            // Client area the monitor's size (the game sized the frame around it), or the window
-            // exactly the monitor (one mode switch sets the window, not the client, to the size).
-            if (cl.w() >= m.w() && cl.h() >= m.h()) || r == m {
+            // Client area the monitor's size (the game sized the frame around it), or the whole
+            // window exactly the monitor's size (switching to windowed in the options sizes the
+            // window, frame included, and can put it at an offset such as 8,19: measured). Not
+            // "at least": a smaller resolution whose frame makes it bigger stays a framed window.
+            if (cl.w() >= m.w() && cl.h() >= m.h()) || (r.w() == m.w() && r.h() == m.h()) {
                 SetWindowLongW(h, GWL_STYLE, (style & !FRAME_STYLE) as i32);
                 let ex = GetWindowLongW(h, GWL_EXSTYLE) as u32;
                 SetWindowLongW(h, GWL_EXSTYLE, (ex & !FRAME_EXSTYLE) as i32);
@@ -115,7 +118,55 @@ unsafe fn enforce(h: HWND) {
             }
         }
     }
+    // Safety net: a borderless fullscreen window must not stay always-on-top (it would cover
+    // the monitor while the game is in the background).
+    if borderless_fullscreen() && is_fullscreen_style(GetWindowLongW(h, GWL_STYLE) as u32)
+        && GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0
+    {
+        SetWindowPos(h, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+        if !LOGGED_UNTOPMOST.swap(true, Ordering::Relaxed) {
+            crate::log!("window: was always-on-top: made a normal window");
+        }
+    }
     update_clip(h);
+}
+
+/// The game's own SetWindowPos for its window (hooks.rs). Switching to windowed in the options
+/// sets the framed style, sizes the whole window to the chosen resolution with this call, then
+/// sizes the new device from the client area (measured: 1904x1041 for 1920x1080). When that
+/// window would cover its monitor, take the frame off here, before the game reads the client
+/// area, so the device gets the monitor's full size. Returns the (possibly changed) position,
+/// size and flags.
+pub unsafe fn before_set_window_pos(h: HWND, x: i32, y: i32, cx: i32, cy: i32, f: u32) -> (i32, i32, i32, i32, u32) {
+    if !cfg().borderless_windowed || IsIconic(h) != 0 {
+        return (x, y, cx, cy, f);
+    }
+    let style = GetWindowLongW(h, GWL_STYLE) as u32;
+    if f & SWP_NOSIZE != 0 {
+        // The game follows its resize with a move-only call to the position it worked out for
+        // the framed window. A window we made borderless (no caption, not a popup, covering its
+        // monitor) stays on its monitor.
+        let r = window_rect(h);
+        let m = monitor_rect(h);
+        if f & SWP_NOMOVE == 0 && style & (WS_CAPTION | WS_POPUP) == 0 && r.w() == m.w() && r.h() == m.h() {
+            return (m.left, m.top, cx, cy, f);
+        }
+        return (x, y, cx, cy, f);
+    }
+    if style & WS_CAPTION == 0 || style & WS_MAXIMIZE != 0 {
+        return (x, y, cx, cy, f);
+    }
+    let m = if f & SWP_NOMOVE == 0 { monitor_rect_at(x + cx / 2, y + cy / 2) } else { monitor_rect(h) };
+    if cx < m.w() || cy < m.h() {
+        return (x, y, cx, cy, f);
+    }
+    SetWindowLongW(h, GWL_STYLE, (style & !FRAME_STYLE) as i32);
+    let ex = GetWindowLongW(h, GWL_EXSTYLE) as u32;
+    SetWindowLongW(h, GWL_EXSTYLE, (ex & !FRAME_EXSTYLE) as i32);
+    if !LOGGED_BORDERLESS.swap(true, Ordering::Relaxed) {
+        crate::log!("window: windowed {}x{} covers the monitor {}x{}: made borderless", cx, cy, m.w(), m.h());
+    }
+    (m.left, m.top, m.w(), m.h(), (f & !SWP_NOMOVE) | SWP_FRAMECHANGED)
 }
 
 /// Borderless (no caption), covering its monitor, in front, not minimised.

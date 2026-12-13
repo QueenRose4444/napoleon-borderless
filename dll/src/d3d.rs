@@ -209,6 +209,15 @@ pub fn keep_hooks() {
     }
 }
 
+static HELPER_LOGGED: AtomicBool = AtomicBool::new(false);
+
+/// A small windowed device the game makes beside its own (not for drawing the game). A back
+/// buffer of 0 means "the window's size", so 0 is not small.
+fn is_helper(pp: &PresentParams) -> bool {
+    let small = |v: u32| v != 0 && v < 64;
+    pp.windowed != 0 && (small(pp.back_buffer_width) || small(pp.back_buffer_height))
+}
+
 /// Returns the parameters to pass on: the game's own, or a windowed copy.
 fn convert(pp: &PresentParams, what: &str) -> Option<PresentParams> {
     if pp.windowed != 0 {
@@ -259,6 +268,18 @@ unsafe extern "system" fn create_device(
     out: *mut *mut c_void,
 ) -> i32 {
     let orig: CreateDevice = core::mem::transmute(O_CREATE_DEVICE.load(Ordering::Relaxed));
+    if !pp.is_null() && is_helper(&*pp) {
+        // Loading a battle makes a second, 1x1 windowed device next to the game's own (measured).
+        // It says nothing about the game's mode: taking it as the game's device turned the
+        // borderless answers off, and the battle froze whenever the game was behind.
+        if !HELPER_LOGGED.swap(true, Ordering::Relaxed) {
+            crate::log!(
+                "d3d9: CreateDevice: helper device {}x{} (window {:#x}, focus {:#x}): left alone",
+                (*pp).back_buffer_width, (*pp).back_buffer_height, (*pp).device_window, focus
+            );
+        }
+        return orig(d3d, adapter, kind, focus, behaviour, pp, out);
+    }
     let conv = if pp.is_null() { None } else { convert(&*pp, "CreateDevice") };
     let hr = match conv {
         Some(mut w) => {
@@ -302,6 +323,9 @@ unsafe extern "system" fn create_device(
 #[inline(never)]
 unsafe extern "system" fn reset(dev: *mut c_void, pp: *mut PresentParams) -> i32 {
     let orig: Reset = core::mem::transmute(RESET.orig_for(dev));
+    if !pp.is_null() && is_helper(&*pp) {
+        return orig(dev, pp); // in case a helper device shares the vtable: not the game's mode
+    }
     let conv = if pp.is_null() { None } else { convert(&*pp, "Reset") };
     match conv {
         Some(mut w) => {
