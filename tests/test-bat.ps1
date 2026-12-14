@@ -5,7 +5,7 @@ $dist = Join-Path (Split-Path $PSScriptRoot) 'dist'
 $fail = 0
 function Check([string]$Name, [bool]$Ok) { if ($Ok) { Write-Host "ok   $Name" } else { Write-Host "FAIL $Name" -ForegroundColor Red; $script:fail++ } }
 
-foreach ($name in @('Napoleon-Borderless.bat', 'Napoleon-Borderless-TEST.bat')) {
+foreach ($name in @('Napoleon-Borderless.bat', 'Napoleon-Borderless-TEST.bat', 'Napoleon-Network-TEST.bat')) {
     $isTest = $name -like '*TEST*'
     $batPath = Join-Path $dist $name
     Write-Host "-- $name"

@@ -36,11 +36,11 @@ function Has([string]$Dir, [string]$Name) { Test-Path -LiteralPath (Join-Path $D
 
 # A fake release: a real zip (dinput8.dll, napoleon-fixes.ini, README.txt) plus its .sha256, both
 # "downloadable" through the stubbed Invoke-WebRequest. Settings text is 'TEST INI <tag>'.
-function New-FakeRelease([string]$Tag, [bool]$Pre, [bool]$WithAssets = $true, [string]$BadSha = '') {
+function New-FakeRelease([string]$Tag, [bool]$Pre, [bool]$WithAssets = $true, [string]$BadSha = '', [string]$IniText = '') {
     $dir = Join-Path $tmp "assets-$Tag"; $pack = Join-Path $dir 'pack'
     New-Item -ItemType Directory -Path $pack -Force | Out-Null
     Put $pack 'dinput8.dll' "MZ napoleon-fixes test dll $Tag"
-    Put $pack 'napoleon-fixes.ini' "TEST INI $Tag"
+    Put $pack 'napoleon-fixes.ini' $(if ($IniText) { $IniText } else { "TEST INI $Tag" })
     Put $pack 'README.txt' 'readme'
     $zipName = "napoleon-fixes-$Tag.zip"; $zip = Join-Path $dir $zipName
     Compress-Archive -Path (Join-Path $pack '*') -DestinationPath $zip
@@ -221,6 +221,40 @@ Check 'normal: still installs' ((Get-Text $g 'napoleon-fixes.version') -eq 'v0.2
 # the normal uninstall still deletes the log and ignores any backup folder
 Run { Uninstall-Nap $null $g } | Out-Null
 Check 'normal uninstall: removes dll, ini, version and log; no -test log; leaves the backup folder' (-not (Has $g 'dinput8.dll') -and -not (Has $g 'napoleon-fixes.log') -and -not (Has $g 'napoleon-fixes-test.log') -and (Has $g $bk))
+
+# ---- 9. Napoleon-Network-TEST.bat: the test install with the window fixes off ----
+# The fake release carries the real shipped ini (with test-style network values) so the keys are there.
+$realIni = [IO.File]::ReadAllText((Join-Path (Split-Path $PSScriptRoot) 'dll\napoleon-fixes.ini'))
+Check 'shipped ini has every window key' (@($script:NapWindowKeys | Where-Object { $realIni -notmatch "(?m)^$_ = " }).Count -eq 0)
+$testIni = $realIni -replace '(?m)^relay_join = false', 'relay_join = true'
+$relNet = New-FakeRelease 'v0.3.4-test' $true $true '' $testIni
+$script:releaseList = @($relNet, $relOld)
+$script:NapTest = $true; $script:NapNoWindow = $true
+$g = New-Game; Add-V021 $g
+$out = Run { Install-NapTest $g }
+$ini = Get-Text $g 'napoleon-fixes.ini'
+Check 'network: every window key is false' ((Get-IniWindowKeysOn (Join-Path $g 'napoleon-fixes.ini')).Count -eq 0)
+foreach ($k in $script:NapWindowKeys) { Check "network: $k = false" ($ini -match "(?m)^$k = false\r?$") }
+Check 'network: test network values kept' ($ini -match '(?m)^relay_join = true' -and $ini -match '(?m)^net_log = true')
+Check 'network: log still on' ($ini -match '(?m)^log = true')
+Check 'network: comments untouched (same line count)' (($ini -split "`n").Count -eq ($testIni -split "`n").Count)
+Check 'network: says the window fixes are off' ($out -match 'Switched the window fixes off')
+Check 'network: backup made of the user ini' ((Get-Text (Join-Path $g $bk) 'napoleon-fixes.ini') -eq 'USER INI (edited)')
+Check 'network: test dll installed' ((Get-Text $g 'dinput8.dll') -eq 'MZ napoleon-fixes test dll v0.3.4-test')
+# going back works the same as the TEST .bat
+Run { Uninstall-Nap $null $g } | Out-Null
+Check 'network: option 2 puts the user ini back' ((Get-Text $g 'napoleon-fixes.ini') -eq 'USER INI (edited)' -and -not (Has $g $bk))
+# an ini without the keys (cannot switch them off) stops instead of claiming success
+$relNoKeys = New-FakeRelease 'v0.3.5-test' $true
+$script:releaseList = @($relNoKeys)
+$g = New-Game
+$threw = $false; try { Run { Install-NapTest $g } | Out-Null } catch { $threw = $_.Exception.Message -match 'Could not switch off' }
+Check 'network: an ini without the window keys stops with a message' $threw
+# the plain TEST .bat does not touch the window keys
+$script:NapNoWindow = $false; $script:releaseList = @($relNet)
+$g = New-Game
+Run { Install-NapTest $g } | Out-Null
+Check 'TEST: window keys left as shipped' ((Get-Text $g 'napoleon-fixes.ini') -eq $testIni)
 
 Remove-Item -LiteralPath $tmp -Recurse -Force
 if ($fail) { Write-Host "$fail failed" -ForegroundColor Red; exit 1 } else { Write-Host 'all passed' -ForegroundColor Green }

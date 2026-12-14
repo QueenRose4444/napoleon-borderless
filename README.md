@@ -49,6 +49,13 @@ To try one, download **`Napoleon-Borderless-TEST.bat`** from the pre-release and
   still send it. It tells you which state you are in (for example "back to v0.2.1").
 - **3** opens the game folder and **4** opens the log in Notepad.
 
+**Network fixes only:** `Napoleon-Network-TEST.bat` is the same test install with every window fix
+switched off in the installed `napoleon-fixes.ini` (`fullscreen_as_borderless`, `keep_running_minimised`,
+`borderless_windowed`, `stretch_to_monitor`, `confine_cursor` all `false`). The game's window works exactly
+as it does without the patch; only the network fixes and the log are on. Use it if the borderless window
+causes you trouble, for example with a custom Fullscreen resolution. Its options are the same as above,
+and either test .bat's **2** goes back to what you had.
+
 If you run the normal `Napoleon-Borderless.bat` while a `napoleon-fixes-before-test\` folder exists, it
 warns you about it once and leaves it alone.
 

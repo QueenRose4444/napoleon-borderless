@@ -4,11 +4,15 @@
 #
 # The same file is built into two .bat files. build.ps1 puts `$script:NapTest = $true` in front of it
 # for Napoleon-Borderless-TEST.bat, which installs the newest pre-release instead of the latest
-# release, backs up what was installed first, and can go back to it. Tests set `$script:NapNoMain`
-# so that loading this file does not show the menu.
+# release, backs up what was installed first, and can go back to it. Napoleon-Network-TEST.bat also
+# sets `$script:NapNoWindow`: the same test install with the window fixes switched off in the ini,
+# so only the network fixes and the log are on. Tests set `$script:NapNoMain` so that loading this
+# file does not show the menu.
 
 $ErrorActionPreference = 'Stop'
 if ($null -eq $script:NapTest) { $script:NapTest = $false }
+if ($null -eq $script:NapNoWindow) { $script:NapNoWindow = $false }
+if ($script:NapNoWindow) { $script:NapTest = $true }
 $script:NapRepo = 'QueenRose4444/napoleon-borderless'
 $script:NapDll = 'dinput8.dll'
 $script:NapIni = 'napoleon-fixes.ini'
@@ -256,6 +260,25 @@ function Save-NapTestLog([string]$GameDir) {
     Write-Good "Kept the log as $name (send it if asked)."
 }
 
+# The [fixes] settings that change the game's window. Napoleon-Network-TEST.bat switches them off.
+$script:NapWindowKeys = @('fullscreen_as_borderless', 'keep_running_minimised', 'borderless_windowed', 'stretch_to_monitor', 'confine_cursor')
+
+# Sets `key = value` lines in an ini file. A key that is not there is left out (the DLL then uses
+# its default, which is why every window key must be in the shipped ini: checked by the tests).
+function Set-IniValues([string]$Path, [hashtable]$Values) {
+    $text = [IO.File]::ReadAllText($Path)
+    foreach ($k in $Values.Keys) {
+        $text = [regex]::Replace($text, "(?m)^(\s*$([regex]::Escape($k))\s*=)[^\r\n]*", "`${1} $($Values[$k])")
+    }
+    [IO.File]::WriteAllText($Path, $text)
+}
+
+# Lists the window keys that are not false in an ini (empty when they are all off).
+function Get-IniWindowKeysOn([string]$Path) {
+    $text = [IO.File]::ReadAllText($Path)
+    @($script:NapWindowKeys | Where-Object { $text -notmatch "(?m)^\s*$([regex]::Escape($_))\s*=\s*false\s*$" })
+}
+
 function Install-NapTest([string]$GameDir) {
     $rel = Get-TestRelease
     Write-Step "Newest test build: $($rel.Tag)"
@@ -284,6 +307,14 @@ function Install-NapTest([string]$GameDir) {
     Write-Good "Installed the test $($script:NapDll)."
     Copy-Item -LiteralPath (Join-Path $files $script:NapIni) -Destination (Join-Path $GameDir $script:NapIni) -Force
     Write-Good "Installed the test $($script:NapIni) (its test settings are switched on)."
+    if ($script:NapNoWindow) {
+        $ini = Join-Path $GameDir $script:NapIni
+        $off = @{}; foreach ($k in $script:NapWindowKeys) { $off[$k] = 'false' }
+        Set-IniValues $ini $off
+        $left = Get-IniWindowKeysOn $ini
+        if ($left) { Stop-Installer "Could not switch off $($left -join ', ') in $($script:NapIni). Choose 2 to go back." }
+        Write-Good 'Switched the window fixes off: the game''s window works as normal, only the network fixes are on.'
+    }
     [IO.File]::WriteAllText((Join-Path $GameDir $script:NapVersionFile), $rel.Tag)
     Remove-Item -LiteralPath (Split-Path $files) -Recurse -Force -ErrorAction SilentlyContinue
 
@@ -368,13 +399,15 @@ function Open-NapLog([string]$GameDir) {
 
 function Invoke-NapMenu {
     $title = 'Napoleon: Total War - Borderless Fullscreen'
-    if ($script:NapTest) { $title += ' - TEST BUILD' }
+    if ($script:NapNoWindow) { $title = 'Napoleon: Total War - network fixes TEST BUILD (no window changes)' }
+    elseif ($script:NapTest) { $title += ' - TEST BUILD' }
     $Host.UI.RawUI.WindowTitle = $title
     Write-Host ''
     Write-Host "  $title" -ForegroundColor Cyan
     Write-Host ('  ' + ('-' * $title.Length))
     if ($script:NapTest) {
         Write-Warn 'This installs the newest pre-release, for testing multiplayer connection fixes.'
+        if ($script:NapNoWindow) { Write-Step 'Window fixes stay off (no borderless, no change to alt-tab): only the network fixes.' }
         Write-Step 'It backs up what you have first; choose 2 to go back to it.'
     }
     $steam = Get-SteamPath
